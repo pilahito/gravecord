@@ -262,7 +262,7 @@ impl Default for State {
             ghost_unsaved: false,
             ghost_open: false,
             ghost_mini: false,
-            ghost_advanced: false,
+            ghost_advanced: true,
             ghost_video_compact: false,
             video_modal: None,
             video_modal_seq: 0,
