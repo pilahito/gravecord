@@ -13,6 +13,19 @@ use gpui::{
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[path = "splash_es.rs"]
+mod es;
+
+const _: [(); TIPS.len()] = [(); es::TIPS.len()];
+
+fn spanish() -> bool {
+    dc_intl::locale().starts_with("es")
+}
+
+fn startup_text(en: &'static str, es: &'static str) -> &'static str {
+    if spanish() { es } else { en }
+}
+
 /// `--connecting-container-fade-duration`.
 const CONTAINER_FADE: Duration = Duration::from_millis(200);
 /// `--connecting-content-fade-duration`.
@@ -879,7 +892,7 @@ impl Root {
             Some(_) => -20.,
             None => -20. + 3.,
         };
-        let tip = TIPS[self.splash.tip];
+        let tip = if spanish() { es::TIPS[self.splash.tip] } else { TIPS[self.splash.tip] };
         let offline_label = self.vv.notices.reconnect_at.map(|at| {
             super::notice_bar::offline_status_text(
                 at,
@@ -954,7 +967,7 @@ impl Root {
                             .font_weight(FontWeight(500.))
                             .text_color(color("--text-subtle"))
                             .text_center()
-                            .child("Did you know"),
+                            .child(startup_text("Did you know", "¿Sabías que…?")),
                     )
                     .child(
                         div()
@@ -1019,7 +1032,7 @@ impl Root {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.retry_gateway_reconnect(cx);
                                     }))
-                                    .child("Retry now"),
+                                    .child(startup_text("Retry now", "Reintentar ahora")),
                             )
                     })),
             );
@@ -1039,7 +1052,7 @@ impl Root {
                     .line_height(px(14.))
                     .mb(px(8.))
                     .text_color(color("--text-default"))
-                    .child("Connection problems? Let us know!"),
+                    .child(startup_text("Connection problems? Let us know!", "¿Problemas de conexión? ¡Avísanos!")),
             )
             .child(
                 div()
@@ -1047,13 +1060,13 @@ impl Root {
                     .child(problem_link(
                         "loading-twitter",
                         "loading_x",
-                        "Tweet Us",
+                        startup_text("Tweet Us", "Contactar con soporte"),
                         TWITTER_SUPPORT_URL,
                     ))
                     .child(div().ml(px(20.)).child(problem_link(
                         "loading-status",
                         "loading_status",
-                        "Server Status",
+                        startup_text("Server Status", "Estado del servicio"),
                         STATUS_URL,
                     ))),
             );

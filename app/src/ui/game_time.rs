@@ -57,12 +57,9 @@ impl Root {
         self.game_time = Reporter::default();
     }
 
-    /// Whether anything may be reported: the switch, and the account's own "Share my activity" once it is known.
+    /// Optional game-time analytics stay disabled, including for existing profiles.
     fn game_time_on(&self) -> bool {
-        self.pref_on(SETTING, false)
-            && self.game_time.token.is_some()
-            && self.stores.settings_loaded()
-            && self.pref_on("activity_privacy_setting", true)
+        false
     }
 
     /// The games of the status: detection is on for them and no plugin keeps them off it.
@@ -130,7 +127,7 @@ impl Root {
             .game_time
             .token
             .as_deref()
-            .filter(|_| !beats.is_empty())
+            .filter(|_| self.game_time_on() && !beats.is_empty())
         else {
             return;
         };

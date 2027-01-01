@@ -1266,8 +1266,8 @@ impl Root {
         }
     }
 
-    /// `selectGIF`: analytics-side `POST /gifs/select`, then the GIF's page URL as a message.
-    fn send_gif(&mut self, gif: &Gif, query: &str, cx: &mut Context<Self>) {
+    /// Share the GIF itself without sending selection analytics.
+    fn send_gif(&mut self, gif: &Gif, _query: &str, cx: &mut Context<Self>) {
         let Some(channel) = self.channel else {
             return;
         };
@@ -1280,26 +1280,6 @@ impl Root {
             self.picker = None;
             cx.notify();
             return;
-        }
-        // Not in the pinned client: GifProviderSwitcher shares with its provider instead
-        // (`plugin_hooks/gif_provider_switcher.rs`).
-        if let Some(provider) = super::plugin_hooks::gif_provider() {
-            let _ = self.requests.send(Request::GifProvider {
-                key: String::new(),
-                provider,
-                ask: crate::plugins::gif_provider::Ask::Share {
-                    id: gif.id.clone(),
-                    query: query.to_owned(),
-                },
-                limit: 0,
-            });
-        } else {
-            let _ = self.requests.send(Request::Rest {
-                key: None,
-                method: reqwest::Method::POST,
-                route: "/gifs/select".to_owned(),
-                body: Some(json!({"id": gif.id, "q": query})),
-            });
         }
         self.start_local_gif(channel, gif.url.clone());
         self.picker = None;

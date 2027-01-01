@@ -21500,6 +21500,7 @@ impl Root {
                                                 !plugin_hooks::declutter::hides_emoji_button(),
                                                 |this| this.child(emoji_button),
                                             )
+                                            .child(self.ghost_bottom(cx))
                                             .when(
                                                 !button_style.composer_apps_hidden
                                                     && !plugin_hooks::declutter::hides_apps_button(),
@@ -24959,6 +24960,7 @@ impl Render for Root {
             .children(self.quest_disclosure_and_alert_layer(cx))
             .children(self.quest_menu_layer(cx))
             .children(self.questify_button_menu_layer(cx))
+            .children(self.ghost_panel(cx))
             .children(self.better_backreading_menu_layer(cx))
             .children(self.composer_ai_modal(cx))
             .children(self.friend_nickname_layer(window, cx))

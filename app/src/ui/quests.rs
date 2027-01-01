@@ -14,6 +14,9 @@
 //! experiment is off), `sD` (the All Quests list with its sort and filter popouts), `sM` (its empty states), `sZ`/`sX`
 //! (Claimed Quests) and `H` of module 863705 (the balance pill).
 
+#[path = "ghost_view.rs"]
+mod ghost_view;
+use ghost_view::View as GhostView;
 use super::discover::{gutter_scrollbar, text};
 use super::motion::{PopKind, PopSide, Popout as _};
 use super::quest_bar::{QuestBarState, progress_badge};
@@ -209,6 +212,10 @@ pub(super) struct State {
     /// Activity Panel Quest Card (module 834615).
     pub activity_panel_card: Option<super::quest_bar::ActivityPanelQuestCard>,
     /// In-app Video Quest Player modal & end screen (module 767868).
+    ghost_view: GhostView,
+    ghost_unsaved: bool,
+    pub ghost_open: bool,
+    pub ghost_mini: bool,
     pub video_modal: Option<VideoQuestModal>,
     pub video_modal_seq: u64,
     /// Active desktop Play Quest heartbeat timers keyed by quest ID (module 378187).
@@ -249,6 +256,10 @@ impl Default for State {
             access_suspended_modal: false,
             promoted_preview_quest: None,
             activity_panel_card: None,
+            ghost_view: GhostView::load(crate::storage::data_dir()),
+            ghost_unsaved: false,
+            ghost_open: false,
+            ghost_mini: false,
             video_modal: None,
             video_modal_seq: 0,
             active_heartbeats: std::collections::HashMap::new(),
@@ -2812,6 +2823,24 @@ impl Root {
                     )
                 })
         };
+        let now = chrono::Utc::now().timestamp_millis();
+        let pending: Vec<_> = self.quests.store.quests.iter()
+            .filter(|q| q.tracker_video_ready(now))
+            .collect();
+        let claimable = self.quests.store.quests.iter()
+            .filter(|q| q.awaits_claim() && q.is_claimable(now)).count();
+        let tracker = div().flex().items_center().gap(px(8.)).mr(px(12.))
+            .child(text(12., 16., 500., "--text-strong")
+                .child(format!("Vídeos: {} · Por reclamar: {}", pending.len(), claimable)))
+            .when_some(pending.first(), |row, quest| {
+                let id = quest.id.clone();
+                row.child(div().id("tracker-next-pc-video").cursor_pointer()
+                    .rounded(px(7.)).px(px(10.)).py(px(6.)).bg(color("--background-mod-strong"))
+                    .child(text(13., 18., 600., "--text-strong").child("▶ Ver vídeo"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.ghost_video(&id,cx);
+                    })))
+            });
         let balance = self.quests.currency.shown();
         div()
             .parity_below("quests-header", 1.)
@@ -2848,6 +2877,7 @@ impl Root {
                     )),
             )
             .child(div().flex_1())
+            .child(tracker)
             .child(
                 // `Gy` of module 533609, the pill: 32 tall, a 1px rule, 12px sides, the orb in a 20px box and the number
                 // 2px after it. Hovered, the fill takes the stronger step.
@@ -3944,13 +3974,8 @@ impl Root {
     fn spawn_video_quest_ticker(&self, timer_gen: u64, cx: &mut Context<Self>) {
         let interval = std::time::Duration::from_millis(500);
         cx.spawn(async move |this, cx| {
-            let mut last_tick = std::time::Instant::now();
-            let mut fallback_accum: Option<f64> = None;
             loop {
                 cx.background_executor().timer(interval).await;
-                let now = std::time::Instant::now();
-                let dt = now.saturating_duration_since(last_tick).as_secs_f64();
-                last_tick = now;
                 let keep_going = this
                     .update(cx, |this, cx| {
                         let Some(snapshot) = this.quests.video_modal.as_ref() else {
@@ -3985,8 +4010,7 @@ impl Root {
 
                         if let Some(v) = this.quests.video_modal.as_mut() {
                             match player_snap {
-                                Some((pos, dur_opt, is_playing, is_ended, false)) => {
-                                    fallback_accum = None;
+                                Some((pos, dur_opt, is_playing, _ended, false)) if pos.is_finite() && pos >= 0.0 => {
                                     if let Some(dur) = dur_opt.map(|d| d.ceil() as u32)
                                         && dur > 0
                                     {
@@ -4018,41 +4042,15 @@ impl Root {
                                         report_at = Some(watched);
                                     }
                                     if watched >= target
-                                        || (is_ended && watched >= (target - 2.0).max(0.0))
                                     {
                                         finished = true;
                                         bounty_claim = is_bounty;
                                         report_at = (!already_completed)
-                                            .then_some(f64::from(v.duration_secs.max(v.target_secs) + 1));
+                                            .then_some(watched);
                                     }
                                 }
-                                _ => {
-                                    // Video unavailable, non-H264 codec, or still failing over: run real-time clock while playing.
-                                    if v.playing && !v.paused_away {
-                                        let acc = fallback_accum
-                                            .get_or_insert_with(|| f64::from(v.watch_secs));
-                                        *acc = (*acc + dt).min(f64::from(v.duration_secs.max(1)));
-                                        let watch_u32 = (*acc).min(f64::from(u32::MAX)).floor() as u32;
-                                        if watch_u32 != v.watch_secs {
-                                            v.watch_secs = watch_u32.min(v.duration_secs.max(1));
-                                            v.dvp.current_secs = v.watch_secs;
-                                            v.dvp.max_watched_secs =
-                                                v.dvp.max_watched_secs.max(v.watch_secs);
-                                            changed = true;
-                                        }
-                                        let watched = *acc;
-                                        if !already_completed && watched >= v.next_report_secs {
-                                            v.next_report_secs = watched + 7.0;
-                                            report_at = Some(watched);
-                                        }
-                                        if watched >= f64::from(v.target_secs.max(1)) {
-                                            finished = true;
-                                            bounty_claim = is_bounty;
-                                            report_at = (!already_completed)
-                                                .then_some(f64::from(v.duration_secs.max(v.target_secs) + 1));
-                                        }
-                                    }
-                                }
+                                // Wait for a valid player snapshot. Elapsed wall time is not playback.
+                                _ => {}
                             }
                         }
 
@@ -6039,5 +6037,255 @@ mod tests {
             now_ms,
         );
         assert_eq!(after.get("q_act_manual").map(|t| t.application_id.as_str()), Some("9001"));
+    }
+}
+
+impl Root {
+    pub(super) fn ghost_bottom(&self, cx: &mut Context<Self>) -> AnyElement {
+        let green = rgba(0x00ff88ff);
+        div()
+            .id("ghost-bottom")
+            .size(px(32.))
+            .flex_none()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(self.quests.ghost_open, |el| el.bg(rgba(0x00ff8825)))
+            .hover(|s| s.bg(rgba(0x00ff8838)))
+            .child(icon("home_quests", 18., "--white").text_color(green))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.quests.ghost_open = !this.quests.ghost_open || this.quests.ghost_mini;
+                this.quests.ghost_mini = false;
+                if this.quests.ghost_open && this.quests.store.quests.is_empty() {
+                    this.quests_connection_open();
+                }
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+    pub(super) fn ghost_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.quests.ghost_open || self.quests.video_modal.is_some() || self.rest_captcha.is_some() {
+            return None;
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        let green = rgba(0x00ff88ff);
+        let qs = &self.quests.store.quests;
+        let claims = qs
+            .iter()
+            .filter(|q| q.awaits_claim() && q.is_claimable(now))
+            .count();
+        let mut active: Vec<_> = qs
+            .iter()
+            .filter(|q| q.is_actively_enrolled(now) && !q.is_claimed())
+            .collect();
+        active.sort_by_key(|q| !q.tracker_video_ready(now));
+        let button = |id: &'static str, label: &'static str, highlighted: bool| {
+            div()
+                .id(id)
+                .cursor_pointer()
+                .rounded(px(7.))
+                .px(px(9.))
+                .py(px(5.))
+                .bg(rgba(if highlighted { 0x00ff88ff } else { 0x20332fff }))
+                .when(highlighted, |el| el.text_color(rgba(0x06120cff)))
+                .hover(move |style| style.bg(rgba(if highlighted { 0x60ffb0ff } else { 0x315247ff })))
+                .child(label)
+        };
+        let shell = div()
+            .id("ghost-panel")
+            .occlude()
+            .absolute()
+            .right(px(18.))
+            .bottom(px(86.))
+            .rounded(px(14.))
+            .border_1()
+            .border_color(rgba(0x00ff8888))
+            .bg(rgba(0x0b1114fa))
+            .text_color(rgba(0xeffff8ff))
+            .text_size(px(13.))
+            .p(px(12.))
+            .flex()
+            .gap(px(8.));
+        if self.quests.ghost_mini {
+            return Some(
+                shell
+                    .cursor_pointer()
+                    .text_color(green)
+                    .child(format!("● GhostQuest · {} activas", active.len()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.quests.ghost_mini = false;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let view = self.quests.ghost_view;
+        let (limit, width, hint) = view.layout();
+        let mut tabs = div().flex().gap(px(3.)).w_full().text_size(px(12.));
+        for (choice, key, label) in GhostView::ALL {
+            tabs = tabs.child(button(key,label,view == choice).px(px(4.)).flex_1().flex().justify_center()
+                .on_click(cx.listener(move |this,_,_,cx| {
+                    this.quests.ghost_view = choice;
+                    this.quests.ghost_unsaved = !choice.save(crate::storage::data_dir());
+                    cx.notify();
+                })));
+        }
+        let mut panel = shell
+            .w(px(width))
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(green)
+                            .text_size(px(16.))
+                            .child("● GhostQuest"),
+                    )
+                    .child(
+                        button("gq-mini", "−", false).on_click(cx.listener(|this, _, _, cx| {
+                            this.quests.ghost_mini = true;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        button("gq-hide", "×", false).on_click(cx.listener(|this, _, _, cx| {
+                            this.quests.ghost_open = false;
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .child(div().text_color(rgba(0xb1cbc0ff)).child(format!(
+                "{} activas · {} por reclamar",
+                active.len(),
+                claims
+            )));
+        panel = panel.child(tabs).child(div().text_size(px(12.)).text_color(rgba(0xb1cbc0ff))
+            .child(if self.quests.ghost_unsaved {"Vista temporal · No se pudo guardar"} else {hint}));
+        if active.is_empty() {
+            panel = panel.child(if self.quests.store.is_fetching_current_quests {
+                "Cargando misiones…"
+            } else {
+                "Sin misiones activas. Abre Misiones para elegir una."
+            });
+        }
+        for q in active.iter().take(limit) {
+            let details = q.task_details();
+            let ratio = details.percent_complete.clamp(0., 1.);
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .p(px(if view == GhostView::Quick {4.} else {9.}))
+                    .rounded(px(9.))
+                    .bg(rgba(0x152122ff))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .child(q.config.quest_name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_color(green)
+                                    .child(format!("{}%", (ratio * 100.).floor() as u32)),
+                            ),
+                    )
+                    .when(view == GhostView::Detail, |row| row.child(
+                        div().text_size(px(11.)).text_color(rgba(0xb1cbc0ff))
+                            .child(format!("{} · {:.0} / {:.0}", if q.is_watch_video_desktop() {"Vídeo PC"} else if q.is_watch_video_mobile_only() {"Vídeo móvil"} else {"Objetivo"}, details.progress_seconds, details.target_seconds))))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(4.))
+                            .rounded(px(2.))
+                            .bg(rgba(0x31403dff))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded(px(2.))
+                                    .w(gpui::relative(ratio as f32))
+                                    .bg(green),
+                            ),
+                    ),
+            );
+        }
+        if let Some(q) = active.first().filter(|q| q.tracker_video_ready(now)) {
+            let id = q.id.clone();
+            panel = panel.child(
+                button("gq-video", "▶ Iniciar vídeo", true)
+                    .on_click(cx.listener(move |this, _, _, cx| this.ghost_video(&id, cx))),
+            );
+        }
+        panel = panel.child(
+            div()
+                .flex()
+                .gap(px(6.))
+                .child(
+                    button("gq-home", "Misiones", false).on_click(cx.listener(|this, _, _, cx| {
+                        this.quests.ghost_mini = true;
+                        this.open_quests(cx);
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    button(
+                        "gq-refresh",
+                        if self.quests.store.is_fetching_current_quests {
+                            "Cargando…"
+                        } else {
+                            "↻ Refrescar"
+                        },
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.quests_connection_open();
+                        cx.notify();
+                    })),
+                ),
+        );
+        Some(panel.into_any_element())
+    }
+    fn ghost_video(&mut self, id: &str, cx: &mut Context<Self>) {
+        let now = chrono::Utc::now().timestamp_millis();
+        if self.quests.video_modal.is_some() {
+            return;
+        }
+        let Some(q) = self
+            .quests
+            .store
+            .quests
+            .iter()
+            .find(|q| q.id == id && q.tracker_video_ready(now))
+            .cloned()
+        else {
+            cx.notify();
+            return;
+        };
+        let label = if q.config.cta_button_label.is_empty() {
+            dc_intl::t("l7E81v").to_owned()
+        } else {
+            q.config.cta_button_label.clone()
+        };
+        self.open_video_quest_modal(
+            q.id.clone(),
+            q.config.quest_name.clone(),
+            q.config.game_title.clone(),
+            label,
+            q.config.cta_link.clone(),
+            cx,
+        );
     }
 }

@@ -1046,6 +1046,13 @@ impl Quest {
         self.config.has_task(task::WATCH_VIDEO)
     }
 
+    pub fn tracker_video_ready(&self, now_ms: i64) -> bool {
+        self.is_actively_enrolled(now_ms)
+            && !self.is_claimed()
+            && self.is_watch_video_desktop()
+            && self.config.video_asset_path(false).is_some_and(|path| !path.trim().is_empty())
+    }
+
     /// `K$` of module 792620: mobile-only video quest.
     pub fn is_watch_video_mobile_only(&self) -> bool {
         self.config.has_task(task::WATCH_VIDEO_ON_MOBILE) && !self.is_watch_video_desktop()
@@ -2845,6 +2852,40 @@ mod tests {
         assert_eq!(metadata_quest.config.video_asset_path(false), Some("meta.mp4"));
         assert_eq!(metadata_quest.config.video_thumbnail_path(false), Some("meta_thumb.jpg"));
         assert_eq!(metadata_quest.config.video_dimensions(false), Some((1280, 720)));
+    }
+
+    #[test]
+    fn tracker_checks_video_before_opening() {
+        let mut data = json!({
+            "id": "42",
+            "config": {
+                "config_version": 2,
+                "expires_at": "2099-01-01T00:00:00Z",
+                "task_config_v2": {"tasks": {"WATCH_VIDEO": {
+                    "type": "WATCH_VIDEO", "target": 45,
+                    "assets": {"video": {"url": "clip.mp4"}}
+                }}}
+            }
+        });
+        let ready = |v: &serde_json::Value| Quest::from_value(v).unwrap().tracker_video_ready(1800000000000);
+        assert!(!ready(&data));
+        data["user_status"] = json!({"quest_id": "42", "enrolled_at": "2026-01-01T00:00:00Z"});
+        assert!(ready(&data));
+        let mut invalid = data.clone();
+        invalid["config"]["task_config_v2"]["tasks"] = json!({"WATCH_VIDEO_ON_MOBILE": {
+            "type": "WATCH_VIDEO_ON_MOBILE", "target": 45, "assets": {"video": {"url": "mobile.mp4"}}
+        }});
+        assert!(!ready(&invalid));
+        for key in ["completed_at", "claimed_at"] {
+            let mut done = data.clone();
+            done["user_status"][key] = json!("2026-02-01T00:00:00Z");
+            assert!(!ready(&done));
+        }
+        let mut expired = data.clone();
+        expired["config"]["expires_at"] = json!("2026-01-01T00:00:00Z");
+        assert!(!ready(&expired));
+        data["config"]["task_config_v2"]["tasks"]["WATCH_VIDEO"]["assets"] = json!({});
+        assert!(!ready(&data));
     }
 
     #[test]
