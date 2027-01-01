@@ -127,7 +127,7 @@ impl Entry {
     ) -> Self {
         let mut player = VodPlayer::with_file(engine_key, src, preloaded);
         player.set_gpu_adapter_luid(gpu_adapter_luid);
-        if let Some(cfg) = super::plugin_hooks::media_playback_speed::settings() {
+        if !key.starts_with("quest-video:") && let Some(cfg) = super::plugin_hooks::media_playback_speed::settings() {
             player.set_playback_rate(super::plugin_hooks::media_playback_speed::speed_for(
                 key, cfg.video,
             ));
@@ -468,7 +468,7 @@ impl VideoHub {
                 entry.paused_since = None;
                 entry.player = VodPlayer::with_file(engine_key, src, preloaded);
                 entry.player.set_gpu_adapter_luid(gpu_adapter_luid);
-                if let Some(cfg) = super::plugin_hooks::media_playback_speed::settings() {
+                if !key.starts_with("quest-video:") && let Some(cfg) = super::plugin_hooks::media_playback_speed::settings() {
                     entry.player.set_playback_rate(
                         super::plugin_hooks::media_playback_speed::speed_for(key, cfg.video),
                     );
@@ -525,7 +525,7 @@ impl VideoHub {
                 entry.center_flash = Some(("clips_pause", now));
             } else {
                 entry.player.set_gpu_adapter_luid(gpu_adapter_luid);
-                if let Some(cfg) = super::plugin_hooks::media_playback_speed::settings() {
+                if !key.starts_with("quest-video:") && let Some(cfg) = super::plugin_hooks::media_playback_speed::settings() {
                     entry.player.set_playback_rate(
                         super::plugin_hooks::media_playback_speed::speed_for(key, cfg.video),
                     );
@@ -590,6 +590,7 @@ impl VideoHub {
     /// `handleDragStart` of the DURATION bar (module 122641) and `handleDragStart`/`handleDrag` of module 153440: the
     /// element pauses while dragged and seeks to the pointer.
     fn start_scrub(&mut self, key: &str, x: Pixels) {
+        if key.starts_with("quest-video:") { return; }
         if let Some(entry) = self.entries.get_mut(key) {
             let frac = fraction_of(x, entry.scrub_bounds) as f32;
             let resume_after = entry.player.playing();
@@ -2440,7 +2441,7 @@ impl Root {
                         .into_any_element()
                 });
 
-                let speed_btn = super::plugin_hooks::media_playback_speed::settings().map(|cfg| {
+                let speed_btn = (!key.starts_with("quest-video:")).then(super::plugin_hooks::media_playback_speed::settings).flatten().map(|cfg| {
                     let rate =
                         super::plugin_hooks::media_playback_speed::speed_for(&key, cfg.video);
                     let label = super::plugin_hooks::media_playback_speed::format_rate(rate);
